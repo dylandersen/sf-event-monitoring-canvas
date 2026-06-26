@@ -117,6 +117,27 @@ sf data query -o <ORG_ALIAS> --use-tooling-api --json -q "SELECT Id, Name, Devel
 
 If that fails, try available CLI-supported setup/tooling objects only if you can do so with `sf` and without MCP. If connected app resolution remains unavailable, keep summarized counts by connected app ID internally and present them as unresolved OAuth clients only when useful.
 
+#### Client Name Resolution
+
+Treat `CLIENT_NAME` as evidence, not as a guaranteed human-readable application name. Event Monitoring can populate `CLIENT_NAME` with opaque numeric or internal client codes such as `5234` or `9999`; these are not readable app names and must not be shown as "Top client apps" without qualification.
+
+Before rendering client-app summaries:
+
+- Detect opaque client values:
+  - Numeric-only values, for example `5234`, `9999`
+  - Very short all-caps or code-like values that are not recognizable product names
+  - Placeholder values such as `unknown`, `null`, `n/a`, empty strings, or generic `API client`
+- Build a display label from the strongest available evidence, in this order:
+  1. Resolved connected app name from `CONNECTED_APP_ID`
+  2. Clear product/client name from `CLIENT_NAME`
+  3. Clear tooling or product identity from `USER_AGENT`
+  4. Clear API pattern from `URI` plus method/object context, for example `Data Cloud event ingestion API`, `Salesforce query API`, `Metadata deploy API`
+  5. Fallback label `Unresolved client code <CLIENT_NAME>` or `Unresolved API client`
+- Preserve the original opaque value only as supporting context, not as the primary app name. Example presentation: `Unresolved client code 5234 · mostly /services/data/v67.0/a360/events`.
+- Keep unresolved numeric/code clients in a separate "Unresolved client codes" or "Unresolved API clients" summary instead of mixing them into "Top client apps" as if they are app names.
+- Do not infer Cursor, MCP, Salesforce CLI, SFDX, Slack, Data Cloud, or another product from a numeric client code alone. Require supporting evidence from `USER_AGENT`, `CONNECTED_APP_ID`, connected app name, `METHOD_NAME`, `URI`, or object patterns.
+- When numeric client codes dominate the counts, add a short note in the Canvas explaining that Salesforce logged opaque client identifiers and that the Canvas grouped them by supporting URI/method/object evidence where possible.
+
 Only label activity as Cursor, MCP, Salesforce CLI, SFDX, or related tooling when `CLIENT_NAME`, `USER_AGENT`, `METHOD_NAME`, `URI`, connected app name, or `CONNECTED_APP_ID` clearly supports that attribution. If unclear, call it `API client` or `integration activity`.
 
 If Salesforce-hosted MCP activity is detected, explain that Event Monitoring captures it as Salesforce API activity under the authenticated user, connected app, IP, method, and object touched.
@@ -127,6 +148,7 @@ Normalize values before summarizing:
 
 - Strip wrapping quotes from CSV string fields.
 - Convert missing clients to `API client`.
+- Convert numeric-only or opaque `CLIENT_NAME` values to unresolved client labels unless another field clearly resolves the client identity. Do not display raw codes like `5234` or `9999` as app names.
 - Convert missing objects to `Unspecified object`, but keep a separate count instead of making it the main "top object."
 - Simplify browser/user-agent strings to human-readable labels.
 - Count distinct source IPs from `SOURCE_IP` and `CLIENT_IP`.
@@ -207,10 +229,13 @@ Show:
 
 - top users
 - top client apps
+- unresolved client codes/API clients when opaque numeric `CLIENT_NAME` values appear
 - top connected apps / OAuth clients when available
 - Salesforce objects touched, such as Account, Opportunity, Case, Lead, Contact, custom objects, metadata, Agentforce metadata, or Data Cloud objects
 - common methods, such as query, insert, update, delete, read, meta_deploy, meta_list
 - number of distinct IPs
+
+Do not title a table "Top client apps" if the rows are mostly unresolved numeric client codes. Use a clearer label such as "Client apps and API identifiers", and separate real app names from unresolved codes.
 
 Only attribute activity to Cursor, MCP, Salesforce CLI, SFDX, or related tooling when the logs clearly support it.
 

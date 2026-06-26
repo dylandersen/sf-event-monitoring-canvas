@@ -40,6 +40,14 @@ It does not deploy anything.
 
 It does not expose raw CSV rows, session identifiers, login keys, request IDs, tokens, or unnecessary full URLs.
 
+## Installation
+
+Install the skill with `skills.sh`:
+
+```bash
+npx skills add dylandersen/sf-event-monitoring-canvas
+```
+
 ## When To Use It
 
 Use this skill when you want to answer questions like:

@@ -75,13 +75,19 @@ Download each returned log body to a temp directory:
 /tmp/sf-event-activity-<safe-org-alias>-csv/<EventType>-<Id>.csv
 ```
 
-Use:
+First read the org's API version once (don't hardcode an old version — a stale version can 404):
 
 ```bash
-sf api request rest "/services/data/v62.0/sobjects/EventLogFile/<Id>/LogFile" -o <ORG_ALIAS> > "/tmp/sf-event-activity-<safe-org-alias>-csv/<EventType>-<Id>.csv"
+sf org display -o <ORG_ALIAS> --json   # use result.apiVersion, e.g. 67.0
 ```
 
-Use a bash array with `EventType:Id` pairs or a Python script so file names and IDs are parsed safely. Some files can be several MB; aggregate them in code.
+Then download each body with that version:
+
+```bash
+sf api request rest "/services/data/v<API_VERSION>/sobjects/EventLogFile/<Id>/LogFile" -o <ORG_ALIAS> > "/tmp/sf-event-activity-<safe-org-alias>-csv/<EventType>-<Id>.csv"
+```
+
+Use a bash array with `EventType:Id` pairs or a Python script so file names and IDs are parsed safely. Some files can be several MB (RestApi bodies are often the largest); aggregate them in code.
 
 After download, verify that files are larger than tiny error placeholders and that the file count matches the EventLogFile row count. If any download failed, retry only the failed file.
 
@@ -123,7 +129,7 @@ Treat `CLIENT_NAME` as evidence, not as a guaranteed human-readable application 
 
 Before rendering client-app summaries:
 
-- Detect opaque client values:
+- Detect opaque client values (the same numeric/opaque codes also show up in `USER_AGENT`, e.g. `5234`, `9999`, `5400` — treat them identically):
   - Numeric-only values, for example `5234`, `9999`
   - Very short all-caps or code-like values that are not recognizable product names
   - Placeholder values such as `unknown`, `null`, `n/a`, empty strings, or generic `API client`
@@ -151,7 +157,7 @@ Normalize values before summarizing:
 - Convert numeric-only or opaque `CLIENT_NAME` values to unresolved client labels unless another field clearly resolves the client identity. Do not display raw codes like `5234` or `9999` as app names.
 - Convert missing objects to `Unspecified object`, but keep a separate count instead of making it the main "top object."
 - Simplify browser/user-agent strings to human-readable labels.
-- Count distinct source IPs from `SOURCE_IP` and `CLIENT_IP`.
+- Count distinct source IPs from `SOURCE_IP` and `CLIENT_IP`, excluding placeholders like `0.0.0.0` and `Salesforce.com IP`.
 - Separate real people from integration/system users using name, username, profile, browser, login type, client name, and user-agent patterns.
 
 ### 7. Write Sanitized Aggregate JSON
@@ -184,6 +190,21 @@ The aggregate must not include raw CSV rows, session keys, login keys, request I
 - API / RestApi: `USER_ID_DERIVED`, `CLIENT_NAME`, `METHOD_NAME`, `ENTITY_NAME`, `URI`, `ROWS_PROCESSED`, `CLIENT_IP`, `CONNECTED_APP_ID`, `USER_AGENT`
 - ApexExecution: `ENTRY_POINT`, `RUN_TIME`, `NUMBER_SOQL_QUERIES`, `BOT_ID`, `PLANNER_ID`, `USER_ID_DERIVED`
 - LightningInteraction: `USER_ID_DERIVED`, `UI_EVENT_SOURCE`, `COMPONENT_NAME`, `RECORD_TYPE`, `PAGE_URL`, `CLIENT_IP`, `BROWSER_NAME`
+
+## Field & Data Quirks (verified)
+
+Confirmed EventLogFile behaviors — handle each explicitly:
+
+- **`LOGIN_STATUS` is a code, not the word "success".** Success is `LOGIN_NO_ERROR`; failures are codes like `LOGIN_ERROR_INVALID_PASSWORD`. Count success = `LOGIN_NO_ERROR` (or empty), everything else = failure. (Naively testing for `"success"` marks every login as failed.)
+- **`API` vs `RestApi` are different event types:** `API` = SOAP / legacy API, `RestApi` = REST. Label them distinctly. `RestApi` row counts usually dwarf every other type (tens of thousands), so a stacked daily chart is RestApi-dominated — expected; note it in the caption.
+- **Opaque codes appear in `USER_AGENT`, not only `CLIENT_NAME`.** Bulk internal traffic frequently has an empty `CLIENT_NAME` (→ `API client`) plus a numeric `USER_AGENT` like `5234` / `9999`. Group this as "internal Salesforce platform traffic"; never present the code as an app name.
+- **`CONNECTED_APP_ID` key prefixes matter:** only `0H4`-prefixed IDs are `ConnectedApplication` records resolvable via the Tooling API query. Other prefixes (e.g. `888B…`, `8881…`) are not ConnectedApplication rows and will not resolve — present them as unresolved OAuth clients (don't keep retrying the query).
+- **`CLIENT_IP` placeholders:** values like `0.0.0.0` and `Salesforce.com IP` are not real addresses — exclude them from distinct-IP counts.
+- **`BROWSER_TYPE` (Login) is a full user-agent string** (e.g. `Go-http-client/1.1`, `Jetty/12.0.34`, a full `Mozilla/… Chrome … Safari`) and may contain an `IP_ADDRESS_REMOVED` token. Simplify to a short human label; server-to-server clients (Go/Jetty/node-fetch) are a strong integration-vs-person signal.
+- **Numeric fields can be empty strings:** wrap `RUN_TIME`, `ROWS_PROCESSED`, and `NUMBER_SOQL_QUERIES` in `try/except` float/int coercion.
+- **Per-day bucketing:** group rows by `TIMESTAMP_DERIVED` (ISO 8601; first 10 chars = day), not the file's `LogDate`.
+- **User resolution is often partial:** the `User` SOQL can return fewer rows than the distinct `USER_ID_DERIVED` set (deleted/special users) — keep their activity as `Unknown or inactive user`. Common resolvable system/integration accounts to separate from real people: `Automated Process`, `Platform Integration User`, analytics `Integration User`, `EinsteinServiceAgent User`.
+- **`BOT_ID` / `PLANNER_ID` populated on ApexExecution = Agentforce / automation actions** running as governed Apex (verified with a Deal Desk policy-check action) — badge these as agent actions.
 
 ## Canvas Requirements
 
